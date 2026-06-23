@@ -88,7 +88,7 @@ namespace XamlRadialProgressBar
         #region ArcMode
         public static readonly DependencyProperty ArcModeProperty =
             DependencyProperty.Register("ArcMode", typeof(ArcMode), typeof(Arc),
-                new UIPropertyMetadata(ArcMode.Fill, UpdateArc));
+                new UIPropertyMetadata(ArcMode.Fill, UpdateArcMode));
 
         /// <summary>
         /// Gets or sets the mode of the progress bar
@@ -103,7 +103,7 @@ namespace XamlRadialProgressBar
         #region ProgressBorderThickness
         public static readonly DependencyProperty ProgressBorderThicknessProperty =
             DependencyProperty.Register("ProgressBorderThickness", typeof(Thickness), typeof(Arc),
-                new UIPropertyMetadata(new Thickness(0), UpdatePen));
+                new UIPropertyMetadata(new Thickness(0), UpdatePenCache));
 
         /// <summary>
         /// Gets or sets the thickness of the fill border
@@ -137,8 +137,10 @@ namespace XamlRadialProgressBar
 
         private static void UpdateBgArc(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            ((Arc)d).UpdateBackgroundPen();
-            ((Arc)d).InvalidateVisual();
+            var arc = (Arc)d;
+            if (e.Property == ArcBackgroundWidthProperty)
+                arc.InvalidatePenCache();
+            arc.InvalidateVisual();
         }
 
         /// <summary>
@@ -154,11 +156,11 @@ namespace XamlRadialProgressBar
         #region ProgressBorderBrush
         public static readonly DependencyProperty ProgressBorderBrushProperty =
             DependencyProperty.Register("ProgressBorderBrush", typeof(Brush), typeof(Arc),
-                new UIPropertyMetadata(Brushes.Transparent, UpdatePen));
+                new UIPropertyMetadata(Brushes.Transparent, UpdatePenCache));
 
-        private static void UpdatePen(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        private static void UpdatePenCache(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
-            ((Arc)d).UpdatePen();
+            ((Arc)d).InvalidatePenCache();
             UpdateArc(d, e);
         }
 
@@ -228,6 +230,13 @@ namespace XamlRadialProgressBar
         protected static void UpdateArc(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             ((Arc) d)?.InvalidateVisual();
+        }
+
+        private static void UpdateArcMode(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var arc = (Arc)d;
+            arc.InvalidatePenCache();
+            UpdateArc(d, e);
         }
         #endregion
 
@@ -341,14 +350,23 @@ namespace XamlRadialProgressBar
 
         protected override Geometry DefiningGeometry => GetArcGeometry();
 
+        protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+        {
+            base.OnRenderSizeChanged(sizeInfo);
+            InvalidatePenCache();
+        }
+
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+
+            if (e.Property == StrokeThicknessProperty)
+                InvalidatePenCache();
+        }
+
         protected override void OnRender(DrawingContext drawingContext)
         {
-            //update pens on first pass
-            if (_pen == null)
-            {
-                UpdatePen();
-                UpdateBackgroundPen();
-            }
+            EnsurePens();
 
             //default and arc modes
             if (ArcMode == ArcMode.Fill || ArcMode == ArcMode.Pie)
@@ -445,6 +463,7 @@ namespace XamlRadialProgressBar
         private Brush _semiBrush1;
         private Brush _semiBrush2;
         private Brush _semiBrush3;
+        private bool _penCacheDirty = true;
 
         private static void UpdateFillBrush(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
@@ -472,29 +491,38 @@ namespace XamlRadialProgressBar
             }
         }
 
-        private void UpdatePen()
+        private void InvalidatePenCache()
+        {
+            _penCacheDirty = true;
+        }
+
+        private void EnsurePens()
+        {
+            if (!_penCacheDirty && _pen != null && _clipPen != null && _bgClipPen != null)
+                return;
+
+            UpdatePenCache();
+            UpdateBackgroundPenCache();
+            _penCacheDirty = false;
+        }
+
+        private void UpdatePenCache()
         {
             var width = ArcMode == ArcMode.Pie ? RenderSize.Width * .5 : StrokeThickness;
 
-            var m = PresentationSource.FromVisual(this)
-                .CompositionTarget.TransformToDevice;
-            var dpiFactor = 1 / m.M11;
-            _pen = new Pen(ProgressBorderBrush, ProgressBorderThickness.Top * dpiFactor);
+            _pen = new Pen(ProgressBorderBrush, ProgressBorderThickness.Top);
             if(_pen.CanFreeze)
                 _pen.Freeze();
-            _clipPen = new Pen(Brushes.White, width * dpiFactor);
+            _clipPen = new Pen(Brushes.White, width);
             if(_clipPen.CanFreeze)
                 _clipPen.Freeze();
         }
 
-        private void UpdateBackgroundPen()
+        private void UpdateBackgroundPenCache()
         {
             var width = ArcBackgroundWidth == 0 ? RenderSize.Width * .5 : ArcBackgroundWidth;
-            var m = PresentationSource.FromVisual(this)
-                .CompositionTarget.TransformToDevice;
-            var dpiFactor = 1 / m.M11;
 
-            _bgClipPen = new Pen(Brushes.White, width * dpiFactor);
+            _bgClipPen = new Pen(Brushes.White, width);
             if(_bgClipPen.CanFreeze)
                 _bgClipPen.Freeze();
         }
